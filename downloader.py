@@ -151,7 +151,7 @@ class DownloadManager:
                 if existing.url == url.strip():
                     return existing
 
-            item_id = len(self.items) + 1
+            item_id = max((it.item_id for it in self.items), default=0) + 1
             item = DownloadItem(item_id, url.strip(), dest_dir)
             self.items.append(item)
             self.save_state()
@@ -616,7 +616,6 @@ class FitGirlDownloaderGUI:
         self.last_clipboard_val = ""
         self.selected_item_id = None
         self.selected_item_ids = []
-        self.auto_grab_active = False
 
         self._build_ui()
         self._build_context_menu()
@@ -674,8 +673,6 @@ class FitGirlDownloaderGUI:
                 self._sync_tree_item(item)
 
             self.status_bar.config(text=f"❌ Dead Link: {item.filename[:45]}")
-            if getattr(self, "auto_grab_active", False):
-                self.root.after(2500, self._open_next_auto_link)
             return
 
         self._add_single_url_from_bridge(payload)
@@ -706,10 +703,6 @@ class FitGirlDownloaderGUI:
                     text=f"🚀 Direct file received: {item.filename[:45]}"
                 )
                 self.manager.start_next_downloads(self._on_item_update)
-
-            # If 1-by-1 auto-grab is running, automatically trigger the next link after 3s
-            if getattr(self, "auto_grab_active", False):
-                self.root.after(3000, self._open_next_auto_link)
 
     def _load_saved_session(self):
         self.manager.load_state()
@@ -778,7 +771,7 @@ class FitGirlDownloaderGUI:
 
         sub_lbl = tk.Label(
             header,
-            text="1-by-1 Cloudflare Safe Auto-Grab | Multi-Day Resume",
+            text="Multi-Part Queue | Multi-Day Resume",
             font=("Helvetica", 9),
             bg=self.bg_dark,
             fg=self.accent_green
@@ -834,7 +827,7 @@ class FitGirlDownloaderGUI:
 
         lbl_input = tk.Label(
             input_frame,
-            text="FitGirl Page Links (Paste FuckingFast or DataNodes links here -> click 'Start 1-by-1 Auto-Grab'):",
+            text="Download Links (Paste links here -> click 'Start / Resume All'):",
             font=("Helvetica", 10, "bold"),
             bg=self.bg_card,
             fg=self.fg_text
@@ -855,19 +848,6 @@ class FitGirlDownloaderGUI:
         ctrl_frame = tk.Frame(input_frame, bg=self.bg_card)
         ctrl_frame.pack(fill=tk.X)
 
-        self.auto_grab_btn = tk.Button(
-            ctrl_frame,
-            text="🌐 Start 1-by-1 Auto-Grab",
-            font=("Helvetica", 10, "bold"),
-            bg=self.accent_purple,
-            fg="#11111b",
-            padx=12,
-            pady=5,
-            relief=tk.FLAT,
-            command=self._toggle_auto_grab
-        )
-        self.auto_grab_btn.pack(side=tk.LEFT)
-
         start_btn = tk.Button(
             ctrl_frame,
             text="▶ Start / Resume All",
@@ -879,7 +859,7 @@ class FitGirlDownloaderGUI:
             relief=tk.FLAT,
             command=self._start_downloading
         )
-        start_btn.pack(side=tk.LEFT, padx=8)
+        start_btn.pack(side=tk.LEFT, padx=(0, 8))
 
         pause_btn = tk.Button(
             ctrl_frame,
@@ -1027,7 +1007,7 @@ class FitGirlDownloaderGUI:
 
         self.status_bar = tk.Label(
             self.root,
-            text="Ready. Paste your DataNodes links above and click 'Start 1-by-1 Auto-Grab' to resolve cleanly.",
+            text="Ready. Paste download links above and click 'Start / Resume All'.",
             bg="#11111b",
             fg=self.fg_sub,
             font=("Helvetica", 9),
@@ -1194,50 +1174,6 @@ class FitGirlDownloaderGUI:
         self._load_saved_session()
         self.status_bar.config(text="Cleaned completed and invalid webpage links from queue.")
 
-    def _toggle_auto_grab(self):
-        if getattr(self, "auto_grab_active", False):
-            self.auto_grab_active = False
-            self.auto_grab_btn.config(text="🌐 Start 1-by-1 Auto-Grab", bg=self.accent_purple)
-            self.status_bar.config(text="Auto-grab stopped.")
-            return
-
-        raw_text = self.txt_links.get("1.0", tk.END).strip()
-        urls = [line.strip() for line in raw_text.splitlines() if line.strip().startswith("http")]
-        if not urls:
-            messagebox.showinfo(
-                "No Links",
-                "Please paste your FitGirl DataNodes links into the text box first!"
-            )
-            return
-
-        self.auto_grab_active = True
-        self.auto_grab_btn.config(text="⏹ Stop Auto-Grab", bg=self.accent_red)
-        self._open_next_auto_link()
-
-    def _open_next_auto_link(self):
-        if not getattr(self, "auto_grab_active", False):
-            return
-
-        raw_text = self.txt_links.get("1.0", tk.END).strip()
-        urls = [line.strip() for line in raw_text.splitlines() if line.strip().startswith("http")]
-        if not urls:
-            self.auto_grab_active = False
-            self.auto_grab_btn.config(text="🌐 Start 1-by-1 Auto-Grab", bg=self.accent_purple)
-            self.status_bar.config(text="🎉 All links successfully resolved and queued for download!")
-            return
-
-        next_url = urls[0]
-        remaining = urls[1:]
-
-        self.txt_links.delete("1.0", tk.END)
-        if remaining:
-            self.txt_links.insert(tk.END, "\n".join(remaining))
-
-        self.status_bar.config(
-            text=f"🌐 Resolving {os.path.basename(next_url)[:35]}... (Active tab ensures Cloudflare passes cleanly)"
-        )
-        webbrowser.open(next_url)
-
     def _open_dest_folder(self):
         folder = self.dest_dir_var.get()
         if os.path.exists(folder):
@@ -1261,8 +1197,57 @@ class FitGirlDownloaderGUI:
             pass
 
     def _start_downloading(self):
+        raw_text = self.txt_links.get("1.0", tk.END).strip()
+        if raw_text:
+            dest_dir = self.dest_dir_var.get()
+            remaining_lines = []
+            added_count = 0
+            skipped_webpages = 0
+
+            for line in raw_text.splitlines():
+                url = line.strip()
+                if not url:
+                    continue
+                if url.startswith("http://") or url.startswith("https://"):
+                    if is_direct_download_url(url):
+                        item = self.manager.add_url(url, dest_dir)
+                        item_id_str = str(item.item_id)
+                        if not self.tree.exists(item_id_str):
+                            self.tree.insert(
+                                "",
+                                tk.END,
+                                iid=item_id_str,
+                                values=(
+                                    item.item_id,
+                                    item.filename,
+                                    "0 B",
+                                    "0%",
+                                    "-",
+                                    "--:--",
+                                    item.status
+                                ),
+                                tags=("queued",)
+                            )
+                            added_count += 1
+                    else:
+                        skipped_webpages += 1
+                        remaining_lines.append(url)
+                else:
+                    remaining_lines.append(url)
+
+            self.txt_links.delete("1.0", tk.END)
+            if remaining_lines:
+                self.txt_links.insert(tk.END, "\n".join(remaining_lines))
+
+            if skipped_webpages > 0:
+                messagebox.showwarning(
+                    "Direct Links Required",
+                    f"{skipped_webpages} link(s) appear to be webpage URLs rather than direct download links.\n\n"
+                    "Please paste direct download links (or let the browser userscript send them)."
+                )
+
         if not self.manager.items:
-            messagebox.showinfo("Queue Empty", "No direct downloads in queue. Paste links above and click 'Start 1-by-1 Auto-Grab'!")
+            messagebox.showinfo("Queue Empty", "No downloads in queue. Paste download links above and click 'Start / Resume All'!")
             return
 
         self.status_bar.config(text=f"Downloading in progress (Max {self.manager.max_concurrent} simultaneous downloads)...")
@@ -1354,16 +1339,6 @@ class FitGirlDownloaderGUI:
                                             text=f"📋 Direct link received: {item.filename[:45]}"
                                         )
                                         self.manager.start_next_downloads(self._on_item_update)
-
-                                    if getattr(self, "auto_grab_active", False):
-                                        self.root.after(3000, self._open_next_auto_link)
-                            else:
-                                existing_text = self.txt_links.get("1.0", tk.END).strip()
-                                if clip not in existing_text:
-                                    self.txt_links.insert(tk.END, clip + "\n")
-                                    self.status_bar.config(
-                                        text=f"📋 DataNodes webpage link added to text box."
-                                    )
             except Exception:
                 pass
             self.root.after(1000, watcher)
