@@ -1,47 +1,47 @@
 # ⚡ FitGirl Multi-Part Downloader (FuckingFast & DataNodes)
 
-FitGirl Repacks split game archives (`.part01.rar`, `.part02.rar`, etc.) බාගැනීමට විශේෂයෙන් සකසන ලද අධිවේගී Multi-Part Download Manager එකක්. **FuckingFast (REALLY Fucking Fast)** සහ **DataNodes** සෘජුවම සහය දක්වයි.
+A high-speed Multi-Part Download Manager built specifically for downloading split FitGirl Repacks game archives (`.part01.rar`, `.part02.rar`, etc.). Directly supports **FuckingFast (REALLY Fucking Fast)** and **DataNodes**.
 
 ---
 
-## 🌟 ප්‍රධාන විශේෂාංග (Key Features)
+## 🌟 Key Features
 
-1. **FuckingFast (REALLY Fucking Fast) සම්පූර්ණ සහය:**
-   - කිසිම Ads හෝ Countdown නැතුව උපරිම වේගයෙන් බාගැනීමේ හැකියාව!
-   - FitGirl page එකේ ඉඳන් එක click එකෙන් සියලුම links Downloader එකට යැවීමේ හැකියාව.
-2. **Multi-Day Resume (දවස් ගානක් PC එක Off කර කර බාන්න):**
-   - 50GB-100GB ලොකු games බාද්දි PC එක එක දිගට දාලා තියන්න ඕන නෑ. රෑට PC එක Shutdown කරලා පහුවදා ਆයෙ On කරාම ඊයේ නැවතුන තැන ඉඳන්ම Resume වෙනවා (0% වෙන්නේ නෑ!).
+1. **Full FuckingFast (REALLY Fucking Fast) Support:**
+   - Download at maximum speed with no ads or countdowns.
+   - Send all links to the downloader with a single click from the FitGirl page.
+2. **Multi-Day Resume (Pause Across Reboots & Shutdowns):**
+   - No need to leave your PC running continuously when downloading large 50GB–100GB games. Shut down your PC at night and turn it back on the next day—downloads resume right where you left off (progress never resets to 0%).
 3. **1-by-1 Sequential Auto-Grab:**
-   - Tabs එකින් එක Active Focus එකෙන් browser එකේ open කර direct link එක app එකට ගත් පසු tab එක auto-close කර ඊළඟ link එක open කරයි (Cloudflare fail වීම් සම්පූර්ණයෙන්ම වළකයි).
+   - Opens tabs one by one with active focus in the browser, grabs the direct link into the app, auto-closes the tab, and opens the next link—completely avoiding Cloudflare failures.
 4. **No Python Needed on Windows:**
-   - Standalone `.exe` එකක් විදියට run වෙන නිසා Windows යාලුවන්ට කිසිම software එකක් හෝ Python install කරන්න අවශ්‍ය නෑ.
+   - Runs as a standalone `.exe`, so Windows users don't need to install extra software or Python.
 5. **"Refresh Expired Link" Feature:**
-   - Direct links පැය 24කට පස්සේ expire උනත්, බාපු GB ගාන delete කරන්නේ නැතුව Right-click කරලා අලුත් link එක දුන්නම එතනින්ම ඉතුරු ටික බානවා!
+   - Even if direct links expire after 24 hours, you don't lose the GBs already downloaded—just right-click and provide a fresh link to continue from where it stopped.
 
 ---
 
-## 🚀 පාවිච්චි කරන්නේ මෙහෙමයි (How to Use)
+## 🚀 How to Use
 
-### පියවර 1: Tool එක Run කරගන්න
-* **Windows පරිශීලකයින්:**
-  - `FitGirlDownloader.exe` එක Double-Click කරලා Open කරගන්න (Python ඕන නෑ).
-* **Mac පරිශීලකයින්:**
-  - Terminal එකේ run කරන්න:
+### Step 1: Run the Tool
+* **Windows Users:**
+  - Double-click `FitGirlDownloader.exe` to open it (no Python required).
+* **Mac Users:**
+  - Run in Terminal:
     ```bash
     python3 downloader.py
     ```
 
-### පියවර 2: Browser එකට Tampermonkey Userscript එක දාගන්න
-1. **Chrome / Brave / Edge** වලට [Tampermonkey](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) install කරගන්න.
-2. Tampermonkey එකට මෙන්න මේ Script එක දාගන්න:
+### Step 2: Install the Tampermonkey Userscript in Your Browser
+1. Install [Tampermonkey](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) on **Chrome / Brave / Edge**.
+2. Install this script into Tampermonkey:
    👉 **[`datanodes_autoclicker.user.js`](https://raw.githubusercontent.com/Gimhana2004/Fitgirl-Downloder/main/datanodes_autoclicker.user.js)**
 
-### පියවර 3: Download කරන්න!
-1. FitGirl Repack පිටුවේ **Filehoster: FuckingFast** යටතේ ඇති links ටික Tool එකේ උඩ box එකට paste කරන්න (නැත්නම් FitGirl page එකේ යටින් එන කොළ පාට Button එක Click කරන්න).
-2. **`🌐 Start 1-by-1 Auto-Grab`** click කරන්න.
-3. Browser එකෙන් auto direct links ටික Tool එකට ඇවිත් Full Speed එකෙන් බාන්න පටන් ගනියි!
+### Step 3: Download!
+1. Paste the links under **Filehoster: FuckingFast** from the FitGirl Repack page into the top box of the tool (or click the green button that appears at the bottom of the FitGirl page).
+2. Click **`🌐 Start 1-by-1 Auto-Grab`**.
+3. The browser will automatically pass the direct links to the tool and start downloading at full speed!
 
 ---
 
-## 📦 Windows Standalone EXE එක හදාගන්නේ කොහොමද?
-Windows PC එකකදි: `build_windows_exe.bat` එක double-click කරන්න. `dist\FitGirlDownloader.exe` හැදෙයි.
+## 📦 How to Build the Windows Standalone EXE
+On a Windows PC: double-click `build_windows_exe.bat`. This will generate `dist\FitGirlDownloader.exe`.
