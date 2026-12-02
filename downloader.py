@@ -26,6 +26,7 @@ import urllib.parse
 import http.server
 import ssl
 import threading
+import concurrent.futures
 import webbrowser
 import subprocess
 import tkinter as tk
@@ -81,6 +82,128 @@ def is_direct_download_url(url):
             return True
         return False
     return True
+
+
+def _extract_filename_from_headers_or_url(headers, url, fallback_id=1):
+    if headers:
+        disp = headers.get("Content-Disposition")
+        if disp:
+            m = re.search(r'filename\*?=(?:UTF-8\'\')?\"?([^\";]+)\"?', disp)
+            if m:
+                real_fname = urllib.parse.unquote(m.group(1).strip("\"' "))
+                if real_fname:
+                    return real_fname
+
+    parsed = urllib.parse.urlparse(url)
+    if parsed.fragment:
+        clean_frag = urllib.parse.unquote(parsed.fragment)
+        if any(clean_frag.lower().endswith(ext) for ext in [".rar", ".zip", ".7z", ".bin", ".iso", ".exe", ".001", ".002", ".003", ".004", ".005", ".doi"]):
+            return os.path.basename(clean_frag)
+
+    clean_url = url.split("?")[0].split("#")[0]
+    name = os.path.basename(clean_url)
+    if name and len(name) <= 150 and "." in name:
+        return urllib.parse.unquote(name)
+    return f"part_{fallback_id}.rar"
+
+
+def fetch_link_metadata(url, index=1):
+    """Fetch filename, size, and availability for a direct download URL."""
+    url = url.strip()
+    headers = {"User-Agent": DEFAULT_USER_AGENT}
+    if "fuckingfast.co" in url.lower():
+        headers["Referer"] = "https://fuckingfast.co/"
+    else:
+        headers["Referer"] = url
+
+    for method in ("HEAD", "GET"):
+        try:
+            req = urllib.request.Request(url, method=method)
+            for k, v in headers.items():
+                req.add_header(k, v)
+            if method == "GET":
+                req.add_header("Range", "bytes=0-0")
+
+            with urllib.request.urlopen(req, context=SSL_CTX, timeout=15) as resp:
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                if "text/html" in ctype and not url.lower().endswith(".html"):
+                    return {
+                        "index": index,
+                        "url": url,
+                        "filename": _extract_filename_from_headers_or_url(resp.headers, url, index),
+                        "size": 0,
+                        "status": "❌ Webpage / Not Direct File",
+                        "ok": False,
+                    }
+
+                total_size = 0
+                crange = resp.headers.get("Content-Range")
+                if crange and "/" in crange:
+                    try:
+                        total_size = int(crange.split("/")[-1].strip())
+                    except ValueError:
+                        total_size = 0
+                if total_size == 0:
+                    clen = resp.headers.get("Content-Length")
+                    if clen:
+                        try:
+                            total_size = int(clen)
+                        except ValueError:
+                            total_size = 0
+
+                fname = _extract_filename_from_headers_or_url(resp.headers, url, index)
+                if method == "HEAD" and (not resp.headers.get("Content-Disposition") or total_size == 0):
+                    # Try GET with Range 0-0 to see if server gives full headers
+                    continue
+
+                return {
+                    "index": index,
+                    "url": url,
+                    "filename": fname,
+                    "size": total_size,
+                    "status": "✅ Ready",
+                    "ok": True,
+                }
+        except urllib.error.HTTPError as e:
+            if method == "HEAD" and e.code in (403, 405, 501):
+                continue
+            if e.code == 404:
+                return {
+                    "index": index,
+                    "url": url,
+                    "filename": _extract_filename_from_headers_or_url(None, url, index),
+                    "size": 0,
+                    "status": "❌ 404 Not Found",
+                    "ok": False,
+                }
+            return {
+                "index": index,
+                "url": url,
+                "filename": _extract_filename_from_headers_or_url(None, url, index),
+                "size": 0,
+                "status": f"❌ HTTP {e.code}",
+                "ok": False,
+            }
+        except Exception as e:
+            if method == "HEAD":
+                continue
+            return {
+                "index": index,
+                "url": url,
+                "filename": _extract_filename_from_headers_or_url(None, url, index),
+                "size": 0,
+                "status": f"❌ Error: {str(e)[:25]}",
+                "ok": False,
+            }
+
+    return {
+        "index": index,
+        "url": url,
+        "filename": _extract_filename_from_headers_or_url(None, url, index),
+        "size": 0,
+        "status": "❌ Check Failed",
+        "ok": False,
+    }
 
 
 class DownloadItem:
@@ -145,14 +268,19 @@ class DownloadManager:
         self.lock = threading.Lock()
         self.is_running = True
 
-    def add_url(self, url, dest_dir):
+    def add_url(self, url, dest_dir, filename=None, total_size=0):
         with self.lock:
             for existing in self.items:
                 if existing.url == url.strip():
+                    if filename and existing.filename.startswith("part_"):
+                        existing.filename = filename
+                        existing.filepath = os.path.join(existing.destination_folder, filename)
+                    if total_size and existing.total_size == 0:
+                        existing.total_size = total_size
                     return existing
 
             item_id = max((it.item_id for it in self.items), default=0) + 1
-            item = DownloadItem(item_id, url.strip(), dest_dir)
+            item = DownloadItem(item_id, url.strip(), dest_dir, filename=filename, total_size=total_size)
             self.items.append(item)
             self.save_state()
             return item
@@ -827,7 +955,7 @@ class FitGirlDownloaderGUI:
 
         lbl_input = tk.Label(
             input_frame,
-            text="Download Links (Paste links here -> click 'Start / Resume All'):",
+            text="Download Links (Paste links here -> click 'Check Links' to pick parts, or 'Start / Resume All'):",
             font=("Helvetica", 10, "bold"),
             bg=self.bg_card,
             fg=self.fg_text
@@ -847,6 +975,19 @@ class FitGirlDownloaderGUI:
 
         ctrl_frame = tk.Frame(input_frame, bg=self.bg_card)
         ctrl_frame.pack(fill=tk.X)
+
+        check_btn = tk.Button(
+            ctrl_frame,
+            text="🔍 Check Links",
+            font=("Helvetica", 10, "bold"),
+            bg=self.accent_purple,
+            fg="#11111b",
+            padx=12,
+            pady=5,
+            relief=tk.FLAT,
+            command=self._open_check_links_window
+        )
+        check_btn.pack(side=tk.LEFT, padx=(0, 8))
 
         start_btn = tk.Button(
             ctrl_frame,
@@ -1195,6 +1336,321 @@ class FitGirlDownloaderGUI:
             self.manager.max_concurrent = max(1, min(val, 5))
         except Exception:
             pass
+
+    def _open_check_links_window(self):
+        raw_text = self.txt_links.get("1.0", tk.END).strip()
+        if not raw_text:
+            messagebox.showinfo("No Links", "Please paste your download links into the box first!")
+            return
+
+        urls = []
+        seen = set()
+        for line in raw_text.splitlines():
+            u = line.strip()
+            if (u.startswith("http://") or u.startswith("https://")) and u not in seen:
+                seen.add(u)
+                urls.append(u)
+
+        if not urls:
+            messagebox.showinfo("No Valid Links", "No valid http/https links found in the box.")
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title(f"🔍 Check & Select Parts ({len(urls)} links)")
+        win.geometry("860x560")
+        win.minsize(720, 420)
+        win.configure(bg=self.bg_dark)
+        win.transient(self.root)
+
+        top_frame = tk.Frame(win, bg=self.bg_card, padx=12, pady=10)
+        top_frame.pack(fill=tk.X, padx=12, pady=(12, 8))
+
+        status_lbl = tk.Label(
+            top_frame,
+            text=f"⏳ Checking 0 / {len(urls)} links...",
+            font=("Helvetica", 10, "bold"),
+            bg=self.bg_card,
+            fg=self.accent_yellow
+        )
+        status_lbl.pack(side=tk.LEFT)
+
+        btn_tools = tk.Frame(top_frame, bg=self.bg_card)
+        btn_tools.pack(side=tk.RIGHT)
+
+        table_frame = tk.Frame(win, bg=self.bg_card, padx=10, pady=10)
+        table_frame.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 8))
+
+        columns = ("check", "id", "filename", "size", "status")
+        check_tree = ttk.Treeview(
+            table_frame,
+            columns=columns,
+            show="headings",
+            style="Custom.Treeview"
+        )
+        check_tree.heading("check", text="Pick")
+        check_tree.heading("id", text="#")
+        check_tree.heading("filename", text="File Name")
+        check_tree.heading("size", text="Size")
+        check_tree.heading("status", text="Status")
+
+        check_tree.column("check", width=55, anchor=tk.CENTER)
+        check_tree.column("id", width=40, anchor=tk.CENTER)
+        check_tree.column("filename", width=440, anchor=tk.W)
+        check_tree.column("size", width=110, anchor=tk.CENTER)
+        check_tree.column("status", width=150, anchor=tk.CENTER)
+
+        check_tree.tag_configure("ready", foreground="#cdd6f4")
+        check_tree.tag_configure("dead", foreground="#f38ba8")
+        check_tree.tag_configure("unchecked", foreground="#6c7086")
+        check_tree.tag_configure("checking", foreground="#f9e2af")
+
+        sb = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=check_tree.yview)
+        check_tree.configure(yscrollcommand=sb.set)
+        check_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Store per-row state: iid -> {"url": ..., "filename": ..., "size": ..., "checked": bool, "ok": bool, "status": ...}
+        row_data = {}
+        for idx, u in enumerate(urls, start=1):
+            iid = str(idx)
+            guess_name = _extract_filename_from_headers_or_url(None, u, idx)
+            row_data[iid] = {
+                "url": u,
+                "filename": guess_name,
+                "size": 0,
+                "checked": False,
+                "ok": False,
+                "status": "⏳ Checking..."
+            }
+            check_tree.insert(
+                "",
+                tk.END,
+                iid=iid,
+                values=("☐", idx, guess_name, "-", "⏳ Checking..."),
+                tags=("checking",)
+            )
+
+        bottom_frame = tk.Frame(win, bg=self.bg_dark, padx=12, pady=10)
+        bottom_frame.pack(fill=tk.X)
+
+        dl_btn = tk.Button(
+            bottom_frame,
+            text="⬇ Download Selected (0)",
+            font=("Helvetica", 11, "bold"),
+            bg=self.accent_green,
+            fg="#11111b",
+            padx=18,
+            pady=7,
+            relief=tk.FLAT
+        )
+        dl_btn.pack(side=tk.RIGHT, padx=(8, 0))
+
+        cancel_btn = tk.Button(
+            bottom_frame,
+            text="✖ Cancel",
+            font=("Helvetica", 10, "bold"),
+            bg="#313244",
+            fg=self.fg_text,
+            padx=14,
+            pady=7,
+            relief=tk.FLAT,
+            command=win.destroy
+        )
+        cancel_btn.pack(side=tk.RIGHT)
+
+        def refresh_download_count():
+            cnt = sum(1 for d in row_data.values() if d["checked"])
+            dl_btn.config(text=f"⬇ Download Selected ({cnt})")
+
+        def update_row_visual(iid):
+            if not win.winfo_exists() or not check_tree.exists(iid):
+                return
+            d = row_data[iid]
+            mark = "☑" if d["checked"] else "☐"
+            sz = format_size(d["size"]) if d["size"] > 0 else "-"
+            tag = "ready" if (d["ok"] and d["checked"]) else ("unchecked" if d["ok"] else "dead")
+            check_tree.item(iid, values=(mark, iid, d["filename"], sz, d["status"]), tags=(tag,))
+
+        def on_tree_click(event):
+            iid = check_tree.identify_row(event.y)
+            if not iid or iid not in row_data:
+                return
+            d = row_data[iid]
+            d["checked"] = not d["checked"]
+            update_row_visual(iid)
+            refresh_download_count()
+
+        def on_space_key(event):
+            for iid in check_tree.selection():
+                if iid in row_data:
+                    row_data[iid]["checked"] = not row_data[iid]["checked"]
+                    update_row_visual(iid)
+            refresh_download_count()
+
+        check_tree.bind("<Button-1>", on_tree_click)
+        check_tree.bind("<space>", on_space_key)
+
+        def select_all():
+            for iid, d in row_data.items():
+                if d["ok"]:
+                    d["checked"] = True
+                    update_row_visual(iid)
+            refresh_download_count()
+
+        def deselect_all():
+            for iid, d in row_data.items():
+                d["checked"] = False
+                update_row_visual(iid)
+            refresh_download_count()
+
+        def english_only():
+            for iid, d in row_data.items():
+                if not d["ok"]:
+                    d["checked"] = False
+                else:
+                    fn = d["filename"].lower()
+                    is_other_lang = ("fg-selective-" in fn and "english" not in fn) or ("fg-optional-" in fn)
+                    d["checked"] = not is_other_lang
+                update_row_visual(iid)
+            refresh_download_count()
+
+        tk.Button(
+            btn_tools,
+            text="☑ Select All",
+            font=("Helvetica", 9, "bold"),
+            bg="#313244",
+            fg=self.accent_blue,
+            padx=8,
+            pady=4,
+            relief=tk.FLAT,
+            command=select_all
+        ).pack(side=tk.LEFT, padx=3)
+
+        tk.Button(
+            btn_tools,
+            text="☐ Deselect All",
+            font=("Helvetica", 9),
+            bg="#313244",
+            fg=self.fg_sub,
+            padx=8,
+            pady=4,
+            relief=tk.FLAT,
+            command=deselect_all
+        ).pack(side=tk.LEFT, padx=3)
+
+        tk.Button(
+            btn_tools,
+            text="🇬🇧 English Only",
+            font=("Helvetica", 9, "bold"),
+            bg="#313244",
+            fg=self.accent_green,
+            padx=8,
+            pady=4,
+            relief=tk.FLAT,
+            command=english_only
+        ).pack(side=tk.LEFT, padx=3)
+
+        def start_selected_downloads():
+            selected = [d for d in row_data.values() if d["checked"]]
+            if not selected:
+                messagebox.showinfo("Nothing Selected", "Please tick at least one part to download!", parent=win)
+                return
+
+            dest_dir = self.dest_dir_var.get()
+            selected_urls = set()
+            for d in selected:
+                url = d["url"]
+                selected_urls.add(url)
+                item = self.manager.add_url(url, dest_dir, filename=d["filename"], total_size=d["size"])
+                item_id_str = str(item.item_id)
+                sz_str = format_size(item.total_size) if item.total_size > 0 else "0 B"
+                if not self.tree.exists(item_id_str):
+                    self.tree.insert(
+                        "",
+                        tk.END,
+                        iid=item_id_str,
+                        values=(
+                            item.item_id,
+                            item.filename,
+                            sz_str,
+                            "0%",
+                            "-",
+                            "--:--",
+                            item.status
+                        ),
+                        tags=("queued",)
+                    )
+
+            # Clear all checked/processed links from the input box
+            current_box = self.txt_links.get("1.0", tk.END).strip()
+            all_box_urls = set(row_data[i]["url"] for i in row_data)
+            remaining = [
+                line.strip() for line in current_box.splitlines()
+                if line.strip() and line.strip() not in all_box_urls
+            ]
+            self.txt_links.delete("1.0", tk.END)
+            if remaining:
+                self.txt_links.insert(tk.END, "\n".join(remaining))
+
+            win.destroy()
+            self.status_bar.config(text=f"Queued {len(selected)} selected part(s). Downloading (Max {self.manager.max_concurrent} at a time)...")
+            self.manager.resume_all(self._on_item_update)
+
+        dl_btn.config(command=start_selected_downloads)
+
+        # Run parallel metadata check in background
+        def run_checks():
+            done_count = 0
+            ok_count = 0
+            fail_count = 0
+
+            def on_one_done(iid, res):
+                nonlocal done_count, ok_count, fail_count
+                if not win.winfo_exists():
+                    return
+                done_count += 1
+                if res["ok"]:
+                    ok_count += 1
+                else:
+                    fail_count += 1
+                row_data[iid]["filename"] = res["filename"]
+                row_data[iid]["size"] = res["size"]
+                row_data[iid]["ok"] = res["ok"]
+                row_data[iid]["checked"] = res["ok"]
+                row_data[iid]["status"] = res["status"]
+                update_row_visual(iid)
+                refresh_download_count()
+                if done_count < len(urls):
+                    status_lbl.config(text=f"⏳ Checking {done_count} / {len(urls)} links...", fg=self.accent_yellow)
+                else:
+                    status_lbl.config(
+                        text=f"✅ Checked {len(urls)} links: {ok_count} ready, {fail_count} failed/dead",
+                        fg=self.accent_green if fail_count == 0 else self.accent_yellow
+                    )
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+                future_to_iid = {
+                    pool.submit(fetch_link_metadata, u, idx): str(idx)
+                    for idx, u in enumerate(urls, start=1)
+                }
+                for fut in concurrent.futures.as_completed(future_to_iid):
+                    if not win.winfo_exists():
+                        break
+                    iid = future_to_iid[fut]
+                    try:
+                        res = fut.result()
+                    except Exception as e:
+                        res = {
+                            "index": int(iid),
+                            "url": row_data[iid]["url"],
+                            "filename": row_data[iid]["filename"],
+                            "size": 0,
+                            "status": f"❌ Error: {str(e)[:20]}",
+                            "ok": False,
+                        }
+                    win.after(0, on_one_done, iid, res)
+
+        threading.Thread(target=run_checks, daemon=True).start()
 
     def _start_downloading(self):
         raw_text = self.txt_links.get("1.0", tk.END).strip()
